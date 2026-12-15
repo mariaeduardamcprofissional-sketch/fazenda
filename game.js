@@ -59,6 +59,56 @@ function sortear(min, max) {
   return min + Math.random() * (max - min);
 }
 
+// Salvamento (fica no navegador, via localStorage)
+const CHAVE_SAVE = "fazenda-save";
+const INTERVALO_SAVE = 5; // segundos entre salvamentos automáticos
+let tempoDesdeSave = 0;
+let apagando = false;
+
+function salvar() {
+  if (apagando) return;
+  const dados = { dia, tempo, jogador, inventario, itens, galinhas, terreno, diasPlantado };
+  try {
+    localStorage.setItem(CHAVE_SAVE, JSON.stringify(dados));
+  } catch (e) {}
+}
+
+function carregar() {
+  try {
+    const texto = localStorage.getItem(CHAVE_SAVE);
+    if (!texto) return;
+    const dados = JSON.parse(texto);
+    if (dados.terreno.length !== LINHAS || dados.terreno[0].length !== COLUNAS) return;
+
+    dia = dados.dia;
+    tempo = dados.tempo;
+    Object.assign(jogador, dados.jogador);
+    Object.assign(inventario, dados.inventario);
+    itens.length = 0;
+    itens.push(...dados.itens);
+    galinhas.length = 0;
+    galinhas.push(...dados.galinhas);
+    for (let l = 0; l < LINHAS; l++) {
+      terreno[l] = dados.terreno[l];
+      diasPlantado[l] = dados.diasPlantado[l];
+    }
+    avisar("Jogo carregado: Dia " + dia);
+  } catch (e) {}
+}
+
+function novoJogo() {
+  if (!confirm("Começar um novo jogo? O progresso salvo será apagado.")) return;
+  apagando = true;
+  localStorage.removeItem(CHAVE_SAVE);
+  location.reload();
+}
+
+// Salva também ao fechar ou trocar de aba
+window.addEventListener("beforeunload", salvar);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) salvar();
+});
+
 // Para onde cada direção aponta
 const frente = { cima: [0, -1], baixo: [0, 1], esquerda: [-1, 0], direita: [1, 0] };
 
@@ -71,6 +121,7 @@ window.addEventListener("keydown", (e) => {
   if (tecla === "e") interagir();
   if (tecla === "b") comprarSemente();
   if (tecla === "g") comprarGalinha();
+  if (tecla === "r") novoJogo();
 });
 window.addEventListener("keyup", (e) => { teclas[e.key.toLowerCase()] = false; });
 
@@ -134,6 +185,7 @@ function comprarGalinha() {
 function dormir() {
   passarDia();
   tempo = 0;
+  salvar();
 }
 
 function interagir() {
@@ -231,6 +283,13 @@ function atualizar(dt) {
     passarDia();
   }
   if (mensagemTempo > 0) mensagemTempo -= dt;
+
+  // Salvamento automático
+  tempoDesdeSave += dt;
+  if (tempoDesdeSave >= INTERVALO_SAVE) {
+    tempoDesdeSave = 0;
+    salvar();
+  }
 
   // Galinhas passeiam pelo curral
   for (const g of galinhas) {
@@ -438,6 +497,11 @@ function desenharHud() {
   ctx.fillText("Trigo colhido: " + inventario.trigo, 16, 100);
   ctx.fillText("Ovos: " + inventario.ovos, 16, 118);
   ctx.fillText("E: pegar / usar / colher", 440, 20);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.7)";
+  ctx.font = "11px sans-serif";
+  ctx.fillText("R: novo jogo", 8, 472);
+  ctx.fillStyle = "#fff";
+  ctx.font = "14px sans-serif";
 
   // Dicas que aparecem quando está perto de algo
   const dicas = [];
@@ -480,9 +544,10 @@ function desenhar() {
 }
 
 // Loop principal
+carregar();
 let ultimo = performance.now();
 function loop(agora) {
-  const dt = (agora - ultimo) / 1000;
+  const dt = Math.min((agora - ultimo) / 1000, 0.1);
   ultimo = agora;
 
   atualizar(dt);
