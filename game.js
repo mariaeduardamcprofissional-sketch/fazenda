@@ -10,6 +10,9 @@ const DURACAO_DIA = 60;      // segundos reais que dura um dia
 const DIAS_PARA_CRESCER = 3; // dias até o trigo ficar pronto
 const PRECO_SEMENTE = 5;
 const PRECO_TRIGO = 12;
+const PRECO_GALINHA = 25;
+const PRECO_OVO = 8;
+const MAX_GALINHAS = 4;
 
 // Tempo
 let dia = 1;
@@ -19,16 +22,21 @@ let tempo = 0; // segundos passados no dia atual
 const jogador = { x: 320, y: 240, velocidade: 160, direcao: "baixo" };
 
 // Inventário
-const inventario = { enxada: false, sementes: 0, trigo: 0, dinheiro: 10 };
+const inventario = { enxada: false, sementes: 0, trigo: 0, ovos: 0, dinheiro: 10 };
 
-// Itens soltos no chão
+// Itens soltos no chão (enxada, sementes e ovos)
 const itens = [
   { nome: "enxada", x: 96, y: 96 },
   { nome: "sementes", x: 480, y: 96 },
 ];
 
-// Barraca onde vende trigo e compra sementes
+// Lugares fixos do mapa
 const barraca = { x: 540, y: 380, largura: 80, altura: 64 };
+const cama = { x: 40, y: 390, largura: 64, altura: 40 };
+const curral = { x: 416, y: 192, largura: 160, altura: 128 };
+
+// Galinhas: começam sem nenhuma, compra-se na loja
+const galinhas = [];
 
 // Terreno: 0 = grama, 1 = terra arada, 2 = trigo plantado
 // diasPlantado guarda há quantos dias cada trigo foi plantado
@@ -47,6 +55,10 @@ function avisar(texto) {
   mensagemTempo = 2.5;
 }
 
+function sortear(min, max) {
+  return min + Math.random() * (max - min);
+}
+
 // Para onde cada direção aponta
 const frente = { cima: [0, -1], baixo: [0, 1], esquerda: [-1, 0], direita: [1, 0] };
 
@@ -58,6 +70,7 @@ window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
   if (tecla === "e") interagir();
   if (tecla === "b") comprarSemente();
+  if (tecla === "g") comprarGalinha();
 });
 window.addEventListener("keyup", (e) => { teclas[e.key.toLowerCase()] = false; });
 
@@ -75,6 +88,21 @@ function pertoDaBarraca() {
   return Math.hypot(distX, distY) < 70;
 }
 
+function pertoDaCama() {
+  const distX = cama.x + cama.largura / 2 - (jogador.x + TAM / 2);
+  const distY = cama.y + cama.altura / 2 - (jogador.y + TAM / 2);
+  return Math.hypot(distX, distY) < 60;
+}
+
+// Devolve a galinha que está perto do jogador (ou undefined)
+function galinhaPerto() {
+  return galinhas.find((g) => {
+    const distX = g.x + 10 - (jogador.x + TAM / 2);
+    const distY = g.y + 10 - (jogador.y + TAM / 2);
+    return Math.hypot(distX, distY) < 36;
+  });
+}
+
 function comprarSemente() {
   if (!pertoDaBarraca()) return;
   if (inventario.dinheiro < PRECO_SEMENTE) {
@@ -86,33 +114,78 @@ function comprarSemente() {
   avisar("Comprou 1 semente");
 }
 
+function comprarGalinha() {
+  if (!pertoDaBarraca()) return;
+  if (galinhas.length >= MAX_GALINHAS) {
+    avisar("O curral está cheio");
+    return;
+  }
+  if (inventario.dinheiro < PRECO_GALINHA) {
+    avisar("Dinheiro insuficiente");
+    return;
+  }
+  inventario.dinheiro -= PRECO_GALINHA;
+  const x = sortear(curral.x, curral.x + curral.largura - 20);
+  const y = sortear(curral.y, curral.y + curral.altura - 20);
+  galinhas.push({ x: x, y: y, alvoX: x, alvoY: y, espera: 1, alimentada: false });
+  avisar("Comprou uma galinha");
+}
+
+function dormir() {
+  passarDia();
+  tempo = 0;
+}
+
 function interagir() {
-  // 1) Pegar item que está perto
+  // 1) Pegar item que está perto (enxada, sementes, ovos)
   for (let i = 0; i < itens.length; i++) {
     const distX = itens[i].x - jogador.x;
     const distY = itens[i].y - jogador.y;
     if (Math.hypot(distX, distY) < 40) {
       if (itens[i].nome === "enxada") inventario.enxada = true;
       if (itens[i].nome === "sementes") inventario.sementes += 5;
+      if (itens[i].nome === "ovo") inventario.ovos++;
       itens.splice(i, 1);
       return;
     }
   }
 
-  // 2) Vender trigo na barraca
-  if (pertoDaBarraca()) {
-    if (inventario.trigo === 0) {
-      avisar("Você não tem trigo para vender");
-      return;
-    }
-    const ganho = inventario.trigo * PRECO_TRIGO;
-    avisar("Vendeu " + inventario.trigo + " trigo por " + ganho);
-    inventario.dinheiro += ganho;
-    inventario.trigo = 0;
+  // 2) Dormir na cama
+  if (pertoDaCama()) {
+    dormir();
     return;
   }
 
-  // 3) Usar no tile da frente
+  // 3) Vender na barraca
+  if (pertoDaBarraca()) {
+    const total = inventario.trigo * PRECO_TRIGO + inventario.ovos * PRECO_OVO;
+    if (total === 0) {
+      avisar("Você não tem nada para vender");
+      return;
+    }
+    inventario.dinheiro += total;
+    inventario.trigo = 0;
+    inventario.ovos = 0;
+    avisar("Vendeu tudo por " + total);
+    return;
+  }
+
+  // 4) Alimentar galinha com trigo
+  const galinha = galinhaPerto();
+  if (galinha) {
+    if (galinha.alimentada) {
+      avisar("Ela já comeu hoje");
+    } else if (inventario.trigo === 0) {
+      avisar("Precisa de trigo para alimentar");
+    } else {
+      inventario.trigo--;
+      galinha.alimentada = true;
+      avisar("A galinha comeu");
+    }
+    return;
+  }
+
+  // 5) Usar no tile da frente
   const { coluna, linha } = tileDaFrente();
   if (coluna < 0 || coluna >= COLUNAS || linha < 0 || linha >= LINHAS) return;
 
@@ -131,11 +204,22 @@ function interagir() {
 
 function passarDia() {
   dia++;
+
+  // Trigo cresce
   for (let l = 0; l < LINHAS; l++) {
     for (let c = 0; c < COLUNAS; c++) {
       if (terreno[l][c] === 2) diasPlantado[l][c]++;
     }
   }
+
+  // Galinhas alimentadas botam um ovo
+  for (const g of galinhas) {
+    if (g.alimentada) {
+      itens.push({ nome: "ovo", x: g.x, y: g.y });
+      g.alimentada = false;
+    }
+  }
+
   avisar("Amanheceu! Dia " + dia);
 }
 
@@ -148,7 +232,27 @@ function atualizar(dt) {
   }
   if (mensagemTempo > 0) mensagemTempo -= dt;
 
-  // Movimento
+  // Galinhas passeiam pelo curral
+  for (const g of galinhas) {
+    if (g.espera > 0) {
+      g.espera -= dt;
+      continue;
+    }
+    const dx = g.alvoX - g.x;
+    const dy = g.alvoY - g.y;
+    const distancia = Math.hypot(dx, dy);
+    if (distancia < 2) {
+      g.espera = 1 + Math.random() * 2;
+      g.alvoX = sortear(curral.x, curral.x + curral.largura - 20);
+      g.alvoY = sortear(curral.y, curral.y + curral.altura - 20);
+    } else {
+      const passo = Math.min(40 * dt, distancia);
+      g.x += (dx / distancia) * passo;
+      g.y += (dy / distancia) * passo;
+    }
+  }
+
+  // Movimento do jogador
   let dx = 0;
   let dy = 0;
 
@@ -216,6 +320,14 @@ function desenharTerreno() {
   }
 }
 
+function desenharCurral() {
+  ctx.fillStyle = "rgba(160, 112, 47, 0.25)";
+  ctx.fillRect(curral.x, curral.y, curral.largura, curral.altura);
+  ctx.strokeStyle = "#a0702f";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(curral.x, curral.y, curral.largura, curral.altura);
+}
+
 function desenharBarraca() {
   ctx.fillStyle = "#8b5a2b"; // balcão
   ctx.fillRect(barraca.x, barraca.y + 24, barraca.largura, barraca.altura - 24);
@@ -224,6 +336,15 @@ function desenharBarraca() {
   ctx.fillStyle = "#fff";
   ctx.font = "12px sans-serif";
   ctx.fillText("LOJA", barraca.x + 24, barraca.y + 44);
+}
+
+function desenharCama() {
+  ctx.fillStyle = "#8b5a2b"; // estrutura
+  ctx.fillRect(cama.x, cama.y, cama.largura, cama.altura);
+  ctx.fillStyle = "#4a7fc1"; // cobertor
+  ctx.fillRect(cama.x + 4, cama.y + 4, cama.largura - 8, cama.altura - 8);
+  ctx.fillStyle = "#fff"; // travesseiro
+  ctx.fillRect(cama.x + 6, cama.y + 8, 16, 24);
 }
 
 function desenharItens() {
@@ -238,6 +359,31 @@ function desenharItens() {
       ctx.fillRect(item.x + 6, item.y + 10, 20, 18);
       ctx.fillStyle = "#b89b5e";
       ctx.fillRect(item.x + 10, item.y + 6, 12, 5);
+    } else if (item.nome === "ovo") {
+      ctx.fillStyle = "#fffbe6";
+      ctx.beginPath();
+      ctx.ellipse(item.x + 10, item.y + 12, 5, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function desenharGalinhas() {
+  for (const g of galinhas) {
+    ctx.fillStyle = "#fff"; // corpo
+    ctx.fillRect(g.x, g.y + 4, 20, 14);
+    ctx.fillStyle = "#e53935"; // crista
+    ctx.fillRect(g.x + 14, g.y, 5, 5);
+    ctx.fillStyle = "#f5a623"; // bico
+    ctx.fillRect(g.x + 20, g.y + 7, 4, 3);
+    ctx.fillStyle = "#222"; // olho
+    ctx.fillRect(g.x + 15, g.y + 7, 2, 2);
+
+    // Avisa que está com fome
+    if (!g.alimentada) {
+      ctx.fillStyle = "#e53935";
+      ctx.font = "bold 14px sans-serif";
+      ctx.fillText("!", g.x + 8, g.y - 4);
     }
   }
 }
@@ -282,7 +428,7 @@ function desenharNoite() {
 
 function desenharHud() {
   ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-  ctx.fillRect(8, 8, 190, 106);
+  ctx.fillRect(8, 8, 190, 124);
   ctx.fillStyle = "#fff";
   ctx.font = "14px sans-serif";
   ctx.fillText("Dia " + dia, 16, 28);
@@ -290,28 +436,44 @@ function desenharHud() {
   ctx.fillText("Enxada: " + (inventario.enxada ? "sim" : "não"), 16, 64);
   ctx.fillText("Sementes: " + inventario.sementes, 16, 82);
   ctx.fillText("Trigo colhido: " + inventario.trigo, 16, 100);
+  ctx.fillText("Ovos: " + inventario.ovos, 16, 118);
   ctx.fillText("E: pegar / usar / colher", 440, 20);
 
+  // Dicas que aparecem quando está perto de algo
+  const dicas = [];
   if (pertoDaBarraca()) {
+    dicas.push("E: vender trigo e ovos");
+    dicas.push("B: comprar semente (" + PRECO_SEMENTE + ")");
+    dicas.push("G: comprar galinha (" + PRECO_GALINHA + ")");
+  }
+  if (pertoDaCama()) dicas.push("E: dormir e passar o dia");
+  if (galinhaPerto()) dicas.push("E: alimentar com trigo");
+
+  if (dicas.length > 0) {
     ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-    ctx.fillRect(330, 340, 300, 28);
+    ctx.fillRect(420, 30, 212, 10 + dicas.length * 18);
     ctx.fillStyle = "#fff";
-    ctx.fillText("E: vender trigo (" + PRECO_TRIGO + ")   B: comprar semente (" + PRECO_SEMENTE + ")", 338, 359);
+    for (let i = 0; i < dicas.length; i++) {
+      ctx.fillText(dicas[i], 428, 49 + i * 18);
+    }
   }
 
   if (mensagemTempo > 0) {
     ctx.fillStyle = "rgba(0, 0, 0, 0.65)";
-    ctx.fillRect(200, 430, 240, 30);
+    ctx.fillRect(170, 430, 300, 30);
     ctx.fillStyle = "#fff";
-    ctx.fillText(mensagem, 210, 450);
+    ctx.fillText(mensagem, 180, 450);
   }
 }
 
 function desenhar() {
   desenharTerreno();
   desenharDestaque();
+  desenharCurral();
   desenharBarraca();
+  desenharCama();
   desenharItens();
+  desenharGalinhas();
   desenharJogador();
   desenharNoite();
   desenharHud();
